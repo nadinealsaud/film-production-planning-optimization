@@ -2,6 +2,7 @@
 #include "Schedule.h"
 #include <vector>
 #include <limits>
+#include <utility>
 
 using namespace std;
 
@@ -70,7 +71,88 @@ private:
 
         return count;
     }
+    int countRentalDays(const Schedule& schedule)
+    {
+        vector<pair<int, int>> usedLocationDays;
 
+        for (const Schedule::Assignment& assignment :
+            schedule.assignments)
+        {
+            pair<int, int> locationDay(
+                assignment.location.id,
+                assignment.day);
+
+            bool alreadyCounted = false;
+
+            for (const pair<int, int>& existing : usedLocationDays)
+            {
+                if (existing == locationDay)
+                {
+                    alreadyCounted = true;
+                    break;
+                }
+            }
+
+            if (!alreadyCounted)
+            {
+                usedLocationDays.push_back(locationDay);
+            }
+        }
+
+        return static_cast<int>(usedLocationDays.size());
+    }
+
+    void branchAndBoundSearch(
+        Schedule& schedule,
+        const vector<Scene>& scenes,
+        const vector<Location>& locations,
+        int numberOfDays,
+        int minimumRentalDays)
+    {
+        if (schedule.assignments.size() == scenes.size())
+        {
+            int rentalDays = countRentalDays(schedule);
+
+            if (rentalDays < bestRentalDays)
+            {
+                bestRentalDays = rentalDays;
+                bestSchedule = schedule;
+            }
+
+            return;
+        }
+
+        int currentRentalDays = countRentalDays(schedule);
+
+        int lowerBound = max(currentRentalDays, minimumRentalDays);
+
+        if (lowerBound >= bestRentalDays)
+            return;
+
+        const Scene& scene = scenes[schedule.assignments.size()];
+
+        for (int day = 1; day <= numberOfDays; day++)
+        {
+            for (const Location& location : locations)
+            {
+                Schedule::Assignment assignment;
+                assignment.scene = scene;
+                assignment.day = day;
+                assignment.location = location;
+
+                schedule.assignments.push_back(assignment);
+
+                if (schedule.isValid())
+                {
+                    branchAndBoundSearch(
+                        schedule, scenes, locations,
+                        numberOfDays, minimumRentalDays);
+                }
+
+                schedule.assignments.pop_back();
+            }
+        }
+    }
     void findAllSchedules(
         Schedule& schedule,
         const vector<Scene>& scenes,
@@ -138,6 +220,41 @@ private:
     }
 
 public:
+    Schedule branchAndBound(
+        const vector<Scene>& scenes,
+        const vector<Location>& locations,
+        int numberOfDays)
+    {
+        bestRentalDays = numeric_limits<int>::max();
+        bestSchedule = Schedule();
+
+        Schedule initialSchedule;
+
+        if (backtrack(
+            initialSchedule, scenes, locations,
+            numberOfDays, false))
+        {
+            bestSchedule = initialSchedule;
+            bestRentalDays = countRentalDays(initialSchedule);
+        }
+
+        int totalHours = 0;
+
+        for (const Scene& scene : scenes)
+        {
+            totalHours += scene.duration;
+        }
+
+        int minimumRentalDays = (totalHours + 7) / 8;
+
+        Schedule schedule;
+
+        branchAndBoundSearch(
+            schedule, scenes, locations,
+            numberOfDays, minimumRentalDays);
+
+        return bestSchedule;
+    }
     Schedule exhaustiveSearch(
         const vector<Scene>& scenes,
         const vector<Location>& locations,

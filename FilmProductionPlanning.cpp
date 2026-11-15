@@ -1,6 +1,7 @@
 #include <iostream>
 #include <vector>
 #include <chrono>
+#include <algorithm>
 #include "SimulatedAnnealing.cpp"
 #include "Scene.h"
 #include "Actor.h"
@@ -20,6 +21,151 @@ Scene createScene(int id, int duration, const vector<Actor>& actors)
     scene.actors = actors;
 
     return scene;
+}
+
+
+void generateRandomScenario(
+    vector<Scene>& scenes,
+    vector<Location>& locations,
+    int& numberOfDays)
+{
+    scenes.clear();
+    locations.clear();
+
+    numberOfDays = 3;
+
+    int numberOfScenes = 4 + rand() % 4;
+
+    vector<Actor> actors(3);
+
+    for (int i = 0; i < 3; i++)
+    {
+        actors[i].id = i + 1;
+        actors[i].name = "Actor " + to_string(i + 1);
+    }
+
+    for (int i = 0; i < 2; i++)
+    {
+        Location location;
+        location.id = i + 1;
+        location.name = "Location " + to_string(i + 1);
+        locations.push_back(location);
+    }
+
+    vector<int> sceneDays(numberOfScenes);
+    vector<int> sceneLocations(numberOfScenes);
+    vector<int> sceneDurations(numberOfScenes);
+    vector<vector<int>> sceneActors(numberOfScenes);
+
+    int dailyHours[4] = { 0, 0, 0, 0 };
+
+    for (int i = 0; i < numberOfScenes; i++)
+    {
+        sceneDurations[i] = 1 + rand() % 3;
+
+        vector<int> possibleDays;
+
+        for (int day = 1; day <= numberOfDays; day++)
+        {
+            if (dailyHours[day] + sceneDurations[i] <= 8)
+                possibleDays.push_back(day);
+        }
+
+        int day = possibleDays[rand() % possibleDays.size()];
+
+        sceneDays[i] = day;
+        dailyHours[day] += sceneDurations[i];
+
+        sceneLocations[i] = rand() % 2;
+
+        int firstActor = rand() % 3;
+        sceneActors[i].push_back(firstActor);
+
+        if (rand() % 2 == 0)
+        {
+            int secondActor;
+
+            do
+            {
+                secondActor = rand() % 3;
+            } while (secondActor == firstActor);
+
+            sceneActors[i].push_back(secondActor);
+        }
+    }
+
+    for (int i = 0; i < numberOfScenes; i++)
+    {
+        for (int actorIndex : sceneActors[i])
+        {
+            int day = sceneDays[i];
+
+            if (find(
+                actors[actorIndex].availableDays.begin(),
+                actors[actorIndex].availableDays.end(),
+                day) == actors[actorIndex].availableDays.end())
+            {
+                actors[actorIndex].availableDays.push_back(day);
+            }
+        }
+    }
+
+    for (Actor& actor : actors)
+    {
+        for (int day = 1; day <= numberOfDays; day++)
+        {
+            if (rand() % 2 == 0 &&
+                find(actor.availableDays.begin(),
+                    actor.availableDays.end(), day)
+                == actor.availableDays.end())
+            {
+                actor.availableDays.push_back(day);
+            }
+        }
+    }
+
+    for (int i = 0; i < numberOfScenes; i++)
+    {
+        int locationIndex = sceneLocations[i];
+        int day = sceneDays[i];
+
+        if (find(
+            locations[locationIndex].availableDays.begin(),
+            locations[locationIndex].availableDays.end(),
+            day) == locations[locationIndex].availableDays.end())
+        {
+            locations[locationIndex].availableDays.push_back(day);
+        }
+    }
+
+    for (Location& location : locations)
+    {
+        for (int day = 1; day <= numberOfDays; day++)
+        {
+            if (rand() % 2 == 0 &&
+                find(location.availableDays.begin(),
+                    location.availableDays.end(), day)
+                == location.availableDays.end())
+            {
+                location.availableDays.push_back(day);
+            }
+        }
+    }
+
+    for (int i = 0; i < numberOfScenes; i++)
+    {
+        vector<Actor> sceneActorList;
+
+        for (int actorIndex : sceneActors[i])
+        {
+            sceneActorList.push_back(actors[actorIndex]);
+        }
+
+        scenes.push_back(createScene(
+            i + 1,
+            sceneDurations[i],
+            sceneActorList));
+    }
 }
 
 
@@ -350,6 +496,30 @@ int main()
 
     cout << "Minimum rental days found: "
         << scheduler.getBestRentalDays() << "\n";
+    cout << "\n--- Branch and Bound Experiment ---\n";
+
+    auto branchStart = chrono::high_resolution_clock::now();
+
+    Schedule branchSchedule = scheduler.branchAndBound(
+        smallScenes, locations, 4);
+
+    auto branchEnd = chrono::high_resolution_clock::now();
+
+    auto branchRuntime =
+        chrono::duration_cast<chrono::microseconds>(
+            branchEnd - branchStart).count();
+
+    cout << "Branch and Bound schedule valid: "
+        << (branchSchedule.isValid() ? "Yes" : "No") << "\n";
+
+    cout << "Branch and Bound rental days: "
+        << annealing.getRentalDays(branchSchedule) << "\n";
+
+    cout << "Exhaustive search minimum rental days: "
+        << scheduler.getBestRentalDays() << "\n";
+
+    cout << "Branch and Bound runtime: "
+        << branchRuntime << " microseconds\n";
 
     cout << "Schedule valid: "
         << (optimalSchedule.isValid() ? "Yes" : "No") << "\n";
@@ -494,6 +664,392 @@ int main()
         cout << "Average runtime: "
             << totalImprovementRuntime /
             validImprovementRuns << " microseconds\n";
+    }
+    cout << "\n--- Random Scenario Experiment: 50 Runs ---\n";
+
+    int randomBTOptimalRuns = 0;
+    int randomSAOptimalRuns = 0;
+    int randomValidBTRuns = 0;
+    int randomValidSARuns = 0;
+
+    int randomMinSADays = 999999;
+    int randomMaxSADays = 0;
+
+    long long randomBTGap = 0;
+    long long randomSAGap = 0;
+    long long randomTotalSADays = 0;
+
+    long long randomExhaustiveTime = 0;
+    long long randomBTTime = 0;
+    long long randomSATime = 0;
+
+    for (int i = 0; i < 50; i++)
+    {
+        vector<Scene> randomScenes;
+        vector<Location> randomLocations;
+        int randomDays;
+
+        generateRandomScenario(
+            randomScenes, randomLocations, randomDays);
+
+        auto exhaustiveStart = chrono::high_resolution_clock::now();
+
+        Schedule randomOptimalSchedule = scheduler.exhaustiveSearch(
+            randomScenes, randomLocations, randomDays);
+
+        auto exhaustiveEnd = chrono::high_resolution_clock::now();
+
+        randomExhaustiveTime +=
+            chrono::duration_cast<chrono::microseconds>(
+                exhaustiveEnd - exhaustiveStart).count();
+
+        int optimalDays = scheduler.getBestRentalDays();
+
+        Schedule randomBTSchedule;
+
+        auto btStart = chrono::high_resolution_clock::now();
+
+        bool btFound = scheduler.backtrack(
+            randomBTSchedule, randomScenes,
+            randomLocations, randomDays, false);
+
+        auto btEnd = chrono::high_resolution_clock::now();
+
+        randomBTTime +=
+            chrono::duration_cast<chrono::microseconds>(
+                btEnd - btStart).count();
+
+        if (btFound && randomBTSchedule.isValid())
+        {
+            randomValidBTRuns++;
+
+            int btDays = annealing.getRentalDays(randomBTSchedule);
+
+            randomBTGap += btDays - optimalDays;
+
+            if (btDays == optimalDays)
+                randomBTOptimalRuns++;
+
+            auto saStart = chrono::high_resolution_clock::now();
+
+            Schedule randomSAResult = annealing.run(
+                randomBTSchedule, randomScenes,
+                randomLocations, randomDays);
+
+            auto saEnd = chrono::high_resolution_clock::now();
+
+            randomSATime +=
+                chrono::duration_cast<chrono::microseconds>(
+                    saEnd - saStart).count();
+
+            if (randomSAResult.isValid())
+            {
+                randomValidSARuns++;
+
+                int saDays = annealing.getRentalDays(randomSAResult);
+
+                randomTotalSADays += saDays;
+                randomSAGap += saDays - optimalDays;
+
+                if (saDays < randomMinSADays)
+                    randomMinSADays = saDays;
+
+                if (saDays > randomMaxSADays)
+                    randomMaxSADays = saDays;
+
+                if (saDays == optimalDays)
+                    randomSAOptimalRuns++;
+            }
+        }
+    }
+
+    cout << "Scenarios generated: 50\n";
+    cout << "Valid Backtracking runs: "
+        << randomValidBTRuns << "/50\n";
+    cout << "Valid Simulated Annealing runs: "
+        << randomValidSARuns << "/50\n";
+
+    cout << "Backtracking reached optimum: "
+        << randomBTOptimalRuns << "/50\n";
+    cout << "Simulated Annealing reached optimum: "
+        << randomSAOptimalRuns << "/50\n";
+
+    if (randomValidBTRuns > 0)
+    {
+        cout << "Average Backtracking gap: "
+            << randomBTGap /
+            static_cast<double>(randomValidBTRuns) << "\n";
+    }
+
+    if (randomValidSARuns > 0)
+    {
+        cout << "Average Simulated Annealing gap: "
+            << randomSAGap /
+            static_cast<double>(randomValidSARuns) << "\n";
+
+        cout << "Average Simulated Annealing rental days: "
+            << randomTotalSADays /
+            static_cast<double>(randomValidSARuns) << "\n";
+
+        cout << "Minimum Simulated Annealing rental days: "
+            << randomMinSADays << "\n";
+
+        cout << "Maximum Simulated Annealing rental days: "
+            << randomMaxSADays << "\n";
+    }
+
+    cout << "Average exhaustive search runtime: "
+        << randomExhaustiveTime / 50 << " microseconds\n";
+
+    cout << "Average Backtracking runtime: "
+        << randomBTTime / 50 << " microseconds\n";
+
+    if (randomValidSARuns > 0)
+    {
+        cout << "Average Simulated Annealing runtime: "
+            << randomSATime /
+            randomValidSARuns << " microseconds\n";
+    }
+
+    cout << "\n--- Schedule Repair Comparison: 20 Runs ---\n";
+
+    Schedule repairStartingSchedule;
+
+    bool repairScheduleFound = scheduler.backtrack(
+        repairStartingSchedule, smallScenes, locations, 4, false);
+
+    if (repairScheduleFound)
+    {
+        int unavailableActorId =
+            repairStartingSchedule.assignments[0].scene.actors[0].id;
+
+        int unavailableDay =
+            repairStartingSchedule.assignments[0].day;
+
+        vector<Scene> disruptedScenes = smallScenes;
+
+        for (Scene& scene : disruptedScenes)
+        {
+            for (Actor& actor : scene.actors)
+            {
+                if (actor.id == unavailableActorId)
+                {
+                    actor.availableDays.erase(
+                        remove(
+                            actor.availableDays.begin(),
+                            actor.availableDays.end(),
+                            unavailableDay),
+                        actor.availableDays.end());
+                }
+            }
+        }
+
+        for (Schedule::Assignment& assignment :
+            repairStartingSchedule.assignments)
+        {
+            for (Actor& actor : assignment.scene.actors)
+            {
+                if (actor.id == unavailableActorId)
+                {
+                    actor.availableDays.erase(
+                        remove(
+                            actor.availableDays.begin(),
+                            actor.availableDays.end(),
+                            unavailableDay),
+                        actor.availableDays.end());
+                }
+            }
+        }
+
+        cout << "Original schedule valid: "
+            << "Yes\n";
+
+        cout << "Schedule after disruption valid: "
+            << (repairStartingSchedule.isValid() ? "Yes" : "No") << "\n";
+
+        int validRepairRuns = 0;
+        int validBTRebuildRuns = 0;
+
+        long long totalRepairRuntime = 0;
+        long long totalBTRebuildRuntime = 0;
+
+        long long totalRepairDays = 0;
+        long long totalBTRebuildDays = 0;
+
+        for (int i = 0; i < 20; i++)
+        {
+            auto repairStart = chrono::high_resolution_clock::now();
+
+            Schedule repairedSchedule = annealing.run(
+                repairStartingSchedule, disruptedScenes,
+                locations, 4);
+
+            auto repairEnd = chrono::high_resolution_clock::now();
+
+            totalRepairRuntime +=
+                chrono::duration_cast<chrono::microseconds>(
+                    repairEnd - repairStart).count();
+
+            if (repairedSchedule.isValid())
+            {
+                validRepairRuns++;
+
+                totalRepairDays +=
+                    annealing.getRentalDays(repairedSchedule);
+            }
+
+            Schedule rebuiltSchedule;
+
+            auto btRepairStart = chrono::high_resolution_clock::now();
+
+            bool rebuilt = scheduler.backtrack(
+                rebuiltSchedule, disruptedScenes,
+                locations, 4, false);
+
+            auto btRepairEnd = chrono::high_resolution_clock::now();
+
+            totalBTRebuildRuntime +=
+                chrono::duration_cast<chrono::microseconds>(
+                    btRepairEnd - btRepairStart).count();
+
+            if (rebuilt && rebuiltSchedule.isValid())
+            {
+                validBTRebuildRuns++;
+
+                totalBTRebuildDays +=
+                    annealing.getRentalDays(rebuiltSchedule);
+            }
+        }
+
+        cout << "\nSimulated Annealing Repair:\n";
+        cout << "Valid repaired schedules: "
+            << validRepairRuns << "/20\n";
+
+        if (validRepairRuns > 0)
+        {
+            cout << "Average rental days: "
+                << totalRepairDays /
+                static_cast<double>(validRepairRuns) << "\n";
+
+            cout << "Average runtime: "
+                << totalRepairRuntime / 20
+                << " microseconds\n";
+        }
+
+        cout << "\nBacktracking Rebuild:\n";
+        cout << "Valid rebuilt schedules: "
+            << validBTRebuildRuns << "/20\n";
+
+        if (validBTRebuildRuns > 0)
+        {
+            cout << "Average rental days: "
+                << totalBTRebuildDays /
+                static_cast<double>(validBTRebuildRuns) << "\n";
+
+            cout << "Average runtime: "
+                << totalBTRebuildRuntime / 20
+                << " microseconds\n";
+        }
+    }
+    cout << "\n--- Algorithm Runtime Comparison: 4 to 7 Scenes ---\n";
+
+    for (int sceneCount = 4; sceneCount <= 7; sceneCount++)
+    {
+        long long totalExhaustiveRuntime = 0;
+        long long totalBranchRuntime = 0;
+        long long totalBacktrackingRuntime = 0;
+
+        int branchOptimalRuns = 0;
+        int backtrackingOptimalRuns = 0;
+
+        int successfulRuns = 0;
+
+        for (int run = 0; run < 20; run++)
+        {
+            vector<Scene> testScenes;
+            vector<Location> testLocations;
+            int testDays;
+
+            generateRandomScenario(
+                testScenes, testLocations, testDays);
+
+            while (static_cast<int>(testScenes.size()) != sceneCount)
+            {
+                generateRandomScenario(
+                    testScenes, testLocations, testDays);
+            }
+
+            auto exhaustiveStart = chrono::high_resolution_clock::now();
+
+            Schedule exhaustiveResult = scheduler.exhaustiveSearch(
+                testScenes, testLocations, testDays);
+
+            auto exhaustiveEnd = chrono::high_resolution_clock::now();
+
+            totalExhaustiveRuntime +=
+                chrono::duration_cast<chrono::microseconds>(
+                    exhaustiveEnd - exhaustiveStart).count();
+
+            int optimalDays = scheduler.getBestRentalDays();
+
+            auto branchStart = chrono::high_resolution_clock::now();
+
+            Schedule branchResult = scheduler.branchAndBound(
+                testScenes, testLocations, testDays);
+
+            auto branchEnd = chrono::high_resolution_clock::now();
+
+            totalBranchRuntime +=
+                chrono::duration_cast<chrono::microseconds>(
+                    branchEnd - branchStart).count();
+
+            auto btStart = chrono::high_resolution_clock::now();
+
+            Schedule btResult;
+
+            bool btFound = scheduler.backtrack(
+                btResult, testScenes, testLocations, testDays, false);
+
+            auto btEnd = chrono::high_resolution_clock::now();
+
+            totalBacktrackingRuntime +=
+                chrono::duration_cast<chrono::microseconds>(
+                    btEnd - btStart).count();
+
+            if (exhaustiveResult.isValid() && branchResult.isValid())
+            {
+                successfulRuns++;
+
+                if (annealing.getRentalDays(branchResult) == optimalDays)
+                    branchOptimalRuns++;
+
+                if (btFound && btResult.isValid() &&
+                    annealing.getRentalDays(btResult) == optimalDays)
+                {
+                    backtrackingOptimalRuns++;
+                }
+            }
+        }
+
+        cout << "\nNumber of scenes: " << sceneCount << "\n";
+
+        cout << "Successful exhaustive and Branch and Bound runs: "
+            << successfulRuns << "/20\n";
+
+        cout << "Branch and Bound reached optimum: "
+            << branchOptimalRuns << "/" << successfulRuns << "\n";
+
+        cout << "Backtracking reached optimum: "
+            << backtrackingOptimalRuns << "/" << successfulRuns << "\n";
+
+        cout << "Average Exhaustive Search runtime: "
+            << totalExhaustiveRuntime / 20 << " microseconds\n";
+
+        cout << "Average Branch and Bound runtime: "
+            << totalBranchRuntime / 20 << " microseconds\n";
+
+        cout << "Average Backtracking runtime: "
+            << totalBacktrackingRuntime / 20 << " microseconds\n";
     }
     return 0;
 }
