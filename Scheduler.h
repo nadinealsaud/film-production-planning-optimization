@@ -12,6 +12,7 @@ private:
     int validScheduleCount = 0;
     int bestRentalDays = numeric_limits<int>::max();
     Schedule bestSchedule;
+    long long branchAndBoundNodes = 0;
 
     int countAvailableOptions(
         const Scene& scene,
@@ -102,6 +103,7 @@ private:
         return static_cast<int>(usedLocationDays.size());
     }
 
+
     void branchAndBoundSearch(
         Schedule& schedule,
         const vector<Scene>& scenes,
@@ -126,7 +128,7 @@ private:
 
         int lowerBound = max(currentRentalDays, minimumRentalDays);
 
-        if (lowerBound >= bestRentalDays)
+        if (lowerBound > bestRentalDays)
             return;
 
         const Scene& scene = scenes[schedule.assignments.size()];
@@ -135,6 +137,8 @@ private:
         {
             for (const Location& location : locations)
             {
+                branchAndBoundNodes++;
+
                 Schedule::Assignment assignment;
                 assignment.scene = scene;
                 assignment.day = day;
@@ -153,6 +157,7 @@ private:
             }
         }
     }
+
     void findAllSchedules(
         Schedule& schedule,
         const vector<Scene>& scenes,
@@ -225,6 +230,7 @@ public:
         const vector<Location>& locations,
         int numberOfDays)
     {
+        branchAndBoundNodes = 0;
         bestRentalDays = numeric_limits<int>::max();
         bestSchedule = Schedule();
 
@@ -236,6 +242,11 @@ public:
         {
             bestSchedule = initialSchedule;
             bestRentalDays = countRentalDays(initialSchedule);
+        }
+
+        else
+        {
+            bestRentalDays = numeric_limits<int>::max();
         }
 
         int totalHours = 0;
@@ -275,6 +286,11 @@ public:
     int getValidScheduleCount()
     {
         return validScheduleCount;
+    }
+
+    long long getBranchAndBoundNodes()
+    {
+        return branchAndBoundNodes;
     }
 
     int getBestRentalDays()

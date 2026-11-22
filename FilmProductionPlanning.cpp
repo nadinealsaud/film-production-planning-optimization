@@ -521,6 +521,9 @@ int main()
     cout << "Branch and Bound runtime: "
         << branchRuntime << " microseconds\n";
 
+    cout << "Branch and Bound candidate assignments checked: "
+        << scheduler.getBranchAndBoundNodes() << "\n";
+
     cout << "Schedule valid: "
         << (optimalSchedule.isValid() ? "Yes" : "No") << "\n";
 
