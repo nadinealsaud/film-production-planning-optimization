@@ -529,6 +529,32 @@ int main()
 
     cout << "Runtime: " << exhaustiveRuntime
         << " microseconds\n";
+    cout << "\n--- Branch and Bound: 15-Scene Experiment ---\n";
+
+    auto largeBranchStart = chrono::high_resolution_clock::now();
+
+    Schedule largeBranchSchedule = scheduler.branchAndBound(
+        scenes, locations, 4);
+
+    auto largeBranchEnd = chrono::high_resolution_clock::now();
+
+    auto largeBranchRuntime =
+        chrono::duration_cast<chrono::microseconds>(
+            largeBranchEnd - largeBranchStart).count();
+
+    cout << "Number of scenes: " << scenes.size() << "\n";
+
+    cout << "Branch and Bound schedule valid: "
+        << (largeBranchSchedule.isValid() ? "Yes" : "No") << "\n";
+
+    cout << "Branch and Bound rental days: "
+        << annealing.getRentalDays(largeBranchSchedule) << "\n";
+
+    cout << "Branch and Bound runtime: "
+        << largeBranchRuntime << " microseconds\n";
+
+    cout << "Branch and Bound candidate assignments checked: "
+        << scheduler.getBranchAndBoundNodes() << "\n";
     cout << "\n--- Five-Scene Algorithm Comparison ---\n";
 
     Schedule smallBTSchedule;

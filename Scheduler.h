@@ -13,6 +13,7 @@ private:
     int bestRentalDays = numeric_limits<int>::max();
     Schedule bestSchedule;
     long long branchAndBoundNodes = 0;
+    long long exhaustiveNodes = 0;
 
     int countAvailableOptions(
         const Scene& scene,
@@ -128,7 +129,7 @@ private:
 
         int lowerBound = max(currentRentalDays, minimumRentalDays);
 
-        if (lowerBound > bestRentalDays)
+        if (lowerBound >= bestRentalDays)
             return;
 
         const Scene& scene = scenes[schedule.assignments.size()];
@@ -206,6 +207,7 @@ private:
         {
             for (const Location& location : locations)
             {
+                exhaustiveNodes++;
                 Schedule::Assignment assignment;
                 assignment.scene = scene;
                 assignment.day = day;
@@ -272,6 +274,7 @@ public:
         int numberOfDays)
     {
         validScheduleCount = 0;
+        exhaustiveNodes = 0;
         bestRentalDays = numeric_limits<int>::max();
         bestSchedule = Schedule();
 
@@ -291,6 +294,11 @@ public:
     long long getBranchAndBoundNodes()
     {
         return branchAndBoundNodes;
+    }
+
+    long long getExhaustiveNodes()
+    {
+        return exhaustiveNodes;
     }
 
     int getBestRentalDays()
