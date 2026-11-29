@@ -144,6 +144,7 @@
   </ItemGroup>
   <ItemGroup>
     <ClInclude Include="Actor.h" />
+    <ClInclude Include="ConsoleUI.h" />
     <ClInclude Include="Location.h" />
     <ClInclude Include="Scene.h" />
     <ClInclude Include="Schedule.h" />

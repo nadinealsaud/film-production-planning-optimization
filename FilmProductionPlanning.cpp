@@ -10,6 +10,8 @@
 #include "Scheduler.h"
 #include <cstdlib>
 #include <ctime>
+#include <iomanip>
+#include "ConsoleUI.h"
 
 using namespace std;
 
@@ -228,7 +230,7 @@ void runValidityTests()
     cout << "\n";
 }
 
-int main()
+int runAllExperiments()
 {
     const unsigned int RANDOM_SEED = 12345;
     srand(RANDOM_SEED);
@@ -1166,3 +1168,432 @@ int main()
     }
     return 0;
 }
+// =====================================================================
+// Interactive demo menu
+// =====================================================================
+
+// The 15-scene example film used throughout the thesis.
+void createExampleFilm(
+    vector<Scene>& scenes, vector<Location>& locations, int& numberOfDays)
+{
+    Actor anna;
+    anna.id = 1;
+    anna.name = "Anna";
+    anna.availableDays = { 1, 2, 4 };
+
+    Actor mark;
+    mark.id = 2;
+    mark.name = "Mark";
+    mark.availableDays = { 1, 2, 3, 4 };
+
+    Actor sara;
+    sara.id = 3;
+    sara.name = "Sara";
+    sara.availableDays = { 2, 3, 4 };
+
+    scenes.clear();
+    scenes.push_back(createScene(1, 2, { anna }));
+    scenes.push_back(createScene(2, 3, { anna, mark }));
+    scenes.push_back(createScene(3, 1, { mark }));
+    scenes.push_back(createScene(4, 4, { anna, sara }));
+    scenes.push_back(createScene(5, 2, { sara }));
+    scenes.push_back(createScene(6, 3, { anna, mark }));
+    scenes.push_back(createScene(7, 2, { mark, sara }));
+    scenes.push_back(createScene(8, 1, { anna, sara }));
+    scenes.push_back(createScene(9, 2, { anna, mark }));
+    scenes.push_back(createScene(10, 1, { mark, sara }));
+    scenes.push_back(createScene(11, 2, { anna }));
+    scenes.push_back(createScene(12, 1, { mark, sara }));
+    scenes.push_back(createScene(13, 3, { anna, mark }));
+    scenes.push_back(createScene(14, 2, { sara }));
+    scenes.push_back(createScene(15, 1, { anna, sara }));
+
+    Location palace;
+    palace.id = 1;
+    palace.name = "Palace";
+    palace.availableDays = { 1, 3, 4 };
+
+    Location studio;
+    studio.id = 2;
+    studio.name = "Studio";
+    studio.availableDays = { 2, 3 };
+
+    locations.clear();
+    locations.push_back(palace);
+    locations.push_back(studio);
+
+    numberOfDays = 4;
+}
+
+// Lower bound on rental days: total hours / 8, rounded up.
+int rentalDayLowerBound(const vector<Scene>& scenes)
+{
+    int totalHours = 0;
+
+    for (const Scene& scene : scenes)
+        totalHours += scene.duration;
+
+    return (totalHours + 7) / 8;
+}
+
+// Builds a deliberately poor (but valid) schedule: every scene tries to use
+// a location-day that no other scene uses yet. Used as a starting point to
+// show how Simulated Annealing improves a schedule.
+bool createPoorSchedule(
+    Schedule& schedule, const vector<Scene>& scenes,
+    const vector<Location>& locations, int numberOfDays)
+{
+    schedule.assignments.clear();
+
+    for (const Scene& scene : scenes)
+    {
+        bool placed = false;
+
+        for (int pass = 0; pass < 2 && !placed; pass++)
+        {
+            for (int day = 1; day <= numberOfDays && !placed; day++)
+            {
+                for (const Location& location : locations)
+                {
+                    bool alreadyUsed = false;
+
+                    for (const Schedule::Assignment& existing :
+                        schedule.assignments)
+                    {
+                        if (existing.day == day &&
+                            existing.location.id == location.id)
+                            alreadyUsed = true;
+                    }
+
+                    if (pass == 0 && alreadyUsed)
+                        continue;
+
+                    Schedule::Assignment assignment;
+                    assignment.scene = scene;
+                    assignment.day = day;
+                    assignment.location = location;
+                    schedule.assignments.push_back(assignment);
+
+                    if (schedule.isValid())
+                    {
+                        placed = true;
+                        break;
+                    }
+
+                    schedule.assignments.pop_back();
+                }
+            }
+        }
+
+        if (!placed)
+            return false;
+    }
+
+    return true;
+}
+
+long long microsecondsSince(
+    chrono::high_resolution_clock::time_point start)
+{
+    return chrono::duration_cast<chrono::microseconds>(
+        chrono::high_resolution_clock::now() - start).count();
+}
+
+void printTableRow(
+    const string& name, const string& days,
+    const string& time, const string& work)
+{
+    cout << "  " << left << setw(21) << name << "| " << setw(12) << days
+        << "| " << setw(13) << time << "| " << work << right << "\n";
+}
+
+void printResultLine(const string& text, long long value)
+{
+    cout << "  " << text << value << "\n";
+}
+
+void demoBacktracking(
+    const vector<Scene>& scenes, const vector<Location>& locations,
+    int numberOfDays)
+{
+    Scheduler scheduler;
+    SimulatedAnnealing annealing;
+    Schedule schedule;
+
+    cout << "\n=== Backtracking ===\n";
+    cout << "Places scenes one by one and goes back when a scene does not fit.\n";
+    cout << "Stops at the FIRST valid schedule it finds.\n";
+
+    auto start = chrono::high_resolution_clock::now();
+    bool found = scheduler.backtrack(
+        schedule, scenes, locations, numberOfDays, false);
+    long long runtime = microsecondsSince(start);
+
+    if (!found)
+    {
+        cout << "\nNo valid schedule exists for this film.\n";
+        return;
+    }
+
+    ConsoleUI::printSchedule(schedule, locations, numberOfDays);
+    printResultLine("Rental days: ", annealing.getRentalDays(schedule));
+    printResultLine("Runtime (microseconds): ", runtime);
+}
+
+void demoBranchAndBound(
+    const vector<Scene>& scenes, const vector<Location>& locations,
+    int numberOfDays)
+{
+    Scheduler scheduler;
+    SimulatedAnnealing annealing;
+
+    cout << "\n=== Branch and Bound ===\n";
+    cout << "Searches for the schedule with the FEWEST rental days and skips\n";
+    cout << "every branch that cannot beat the best schedule found so far.\n";
+
+    auto start = chrono::high_resolution_clock::now();
+    Schedule schedule = scheduler.branchAndBound(
+        scenes, locations, numberOfDays);
+    long long runtime = microsecondsSince(start);
+
+    if (!schedule.isValid() || schedule.assignments.size() != scenes.size())
+    {
+        cout << "\nNo valid schedule exists for this film.\n";
+        return;
+    }
+
+    int rentalDays = annealing.getRentalDays(schedule);
+
+    ConsoleUI::printSchedule(schedule, locations, numberOfDays);
+    printResultLine("Rental days (proven minimum): ", rentalDays);
+    printResultLine("Lower bound (total hours / 8, rounded up): ",
+        rentalDayLowerBound(scenes));
+    printResultLine("Candidate assignments checked: ",
+        scheduler.getBranchAndBoundNodes());
+    printResultLine("Runtime (microseconds): ", runtime);
+
+    if (rentalDays == rentalDayLowerBound(scenes))
+        cout << "  The result equals the lower bound, so no schedule can do better.\n";
+}
+
+void demoSimulatedAnnealing(
+    const vector<Scene>& scenes, const vector<Location>& locations,
+    int numberOfDays)
+{
+    SimulatedAnnealing annealing;
+    Schedule poorSchedule;
+
+    cout << "\n=== Simulated Annealing ===\n";
+    cout << "Starts from a poor schedule and makes random small changes\n";
+    cout << "(one scene gets a new day and location), keeping the best result.\n";
+
+    if (!createPoorSchedule(poorSchedule, scenes, locations, numberOfDays))
+    {
+        Scheduler scheduler;
+        poorSchedule.assignments.clear();
+        cout << "(No spread-out schedule possible, starting from Backtracking.)\n";
+
+        if (!scheduler.backtrack(
+            poorSchedule, scenes, locations, numberOfDays, false))
+        {
+            cout << "\nNo valid schedule exists for this film.\n";
+            return;
+        }
+    }
+
+    cout << "\nStarting schedule:";
+    ConsoleUI::printSchedule(poorSchedule, locations, numberOfDays);
+    printResultLine("Starting rental days: ",
+        annealing.getRentalDays(poorSchedule));
+
+    auto start = chrono::high_resolution_clock::now();
+    Schedule improved = annealing.run(
+        poorSchedule, scenes, locations, numberOfDays);
+    long long runtime = microsecondsSince(start);
+
+    cout << "\nSchedule after Simulated Annealing:";
+    ConsoleUI::printSchedule(improved, locations, numberOfDays);
+    printResultLine("Rental days: ", annealing.getRentalDays(improved));
+    cout << "  Valid: " << (improved.isValid() ? "Yes" : "No") << "\n";
+    printResultLine("Runtime (microseconds): ", runtime);
+}
+
+void demoCompareAll(
+    const vector<Scene>& scenes, const vector<Location>& locations,
+    int numberOfDays)
+{
+    Scheduler scheduler;
+    SimulatedAnnealing annealing;
+
+    cout << "\n=== Comparison of all four algorithms ===\n";
+    printTableRow("Algorithm", "Rental days", "Runtime (us)",
+        "Candidates checked");
+    cout << "  ---------------------+-------------+--------------+-------------------\n";
+
+    Schedule btSchedule;
+    auto start = chrono::high_resolution_clock::now();
+    bool found = scheduler.backtrack(
+        btSchedule, scenes, locations, numberOfDays, false);
+    long long btTime = microsecondsSince(start);
+
+    if (!found)
+    {
+        cout << "\nNo valid schedule exists for this film.\n";
+        return;
+    }
+
+    printTableRow("Backtracking",
+        to_string(annealing.getRentalDays(btSchedule)),
+        to_string(btTime), "-");
+
+    start = chrono::high_resolution_clock::now();
+    Schedule bbSchedule = scheduler.branchAndBound(
+        scenes, locations, numberOfDays);
+    long long bbTime = microsecondsSince(start);
+
+    printTableRow("Branch and Bound",
+        to_string(annealing.getRentalDays(bbSchedule)),
+        to_string(bbTime), to_string(scheduler.getBranchAndBoundNodes()));
+
+    double searchSize = 1.0;
+    for (size_t i = 0; i < scenes.size(); i++)
+        searchSize *= numberOfDays * static_cast<double>(locations.size());
+
+    if (searchSize <= 3000000.0)
+    {
+        start = chrono::high_resolution_clock::now();
+        Schedule exSchedule = scheduler.exhaustiveSearch(
+            scenes, locations, numberOfDays);
+        long long exTime = microsecondsSince(start);
+
+        printTableRow("Exhaustive Search",
+            to_string(annealing.getRentalDays(exSchedule)),
+            to_string(exTime), to_string(scheduler.getExhaustiveNodes()));
+    }
+    else
+    {
+        printTableRow("Exhaustive Search", "skipped", "-",
+            "too slow: up to " +
+            to_string(numberOfDays * locations.size()) + "^" +
+            to_string(scenes.size()) + " combinations");
+    }
+
+    int best = 999999;
+    int worst = 0;
+    long long saTime = 0;
+
+    for (int run = 0; run < 10; run++)
+    {
+        start = chrono::high_resolution_clock::now();
+        Schedule saSchedule = annealing.run(
+            btSchedule, scenes, locations, numberOfDays);
+        saTime += microsecondsSince(start);
+
+        int days = annealing.getRentalDays(saSchedule);
+        if (days < best) best = days;
+        if (days > worst) worst = days;
+    }
+
+    printTableRow("Simulated Annealing",
+        best == worst ? to_string(best)
+        : to_string(best) + " to " + to_string(worst),
+        to_string(saTime / 10), "- (10 runs, average time)");
+
+    cout << "\n  Lower bound (total hours / 8, rounded up): "
+        << rentalDayLowerBound(scenes) << "\n";
+    cout << "  Branch and Bound result is the proven minimum.\n";
+}
+
+void chooseFilm(
+    vector<Scene>& scenes, vector<Location>& locations,
+    int& numberOfDays, string& filmName)
+{
+    cout << "\n1. Example film (15 scenes)\n";
+    cout << "2. Small example film (first 5 scenes)\n";
+    cout << "3. New random film (4-7 scenes)\n";
+    cout << "4. Enter your own film\n";
+
+    int choice = ConsoleUI::readInt("Choose a film: ", 1, 4);
+
+    if (choice == 1)
+    {
+        createExampleFilm(scenes, locations, numberOfDays);
+        filmName = "Example film";
+    }
+    else if (choice == 2)
+    {
+        createExampleFilm(scenes, locations, numberOfDays);
+        scenes.resize(5);
+        filmName = "Small example film";
+    }
+    else if (choice == 3)
+    {
+        generateRandomScenario(scenes, locations, numberOfDays);
+        filmName = "Random film";
+    }
+    else
+    {
+        ConsoleUI::readFilmFromUser(scenes, locations, numberOfDays);
+        filmName = "Your film";
+    }
+}
+
+int main()
+{
+    srand(static_cast<unsigned int>(time(nullptr)));
+
+    vector<Scene> scenes;
+    vector<Location> locations;
+    int numberOfDays = 0;
+    string filmName = "Example film";
+
+    createExampleFilm(scenes, locations, numberOfDays);
+
+    while (true)
+    {
+        cout << "\n==============================================\n";
+        cout << "   FILM PRODUCTION SCHEDULER\n";
+        cout << "   Current film: " << filmName << " ("
+            << scenes.size() << " scenes, " << locations.size()
+            << " locations, " << numberOfDays << " days)\n";
+        cout << "==============================================\n";
+        cout << "1. Show the current film\n";
+        cout << "2. Run Backtracking\n";
+        cout << "3. Run Branch and Bound\n";
+        cout << "4. Run Simulated Annealing\n";
+        cout << "5. Compare all four algorithms\n";
+        cout << "6. Choose a different film\n";
+        cout << "7. Run unit tests\n";
+        cout << "8. Run all thesis experiments\n";
+        cout << "0. Exit\n";
+
+        int choice = ConsoleUI::readInt("Your choice: ", 0, 8);
+
+        if (choice == 0)
+            break;
+        else if (choice == 1)
+            ConsoleUI::printFilm(scenes, locations, numberOfDays);
+        else if (choice == 2)
+            demoBacktracking(scenes, locations, numberOfDays);
+        else if (choice == 3)
+            demoBranchAndBound(scenes, locations, numberOfDays);
+        else if (choice == 4)
+            demoSimulatedAnnealing(scenes, locations, numberOfDays);
+        else if (choice == 5)
+            demoCompareAll(scenes, locations, numberOfDays);
+        else if (choice == 6)
+            chooseFilm(scenes, locations, numberOfDays, filmName);
+        else if (choice == 7)
+            runValidityTests();
+        else
+            runAllExperiments();
+
+        cout << "\nPress Enter to return to the menu...";
+        string pause;
+        if (!getline(cin, pause))
+            break;
+    }
+
+    return 0;
+}
+
