@@ -168,10 +168,73 @@ void generateRandomScenario(
     }
 }
 
+// ---------- Unit tests for Schedule::isValid() ----------
+void printTestResult(const string& testName, bool expected, bool actual)
+{
+    cout << (expected == actual ? "PASS  " : "FAIL  ") << testName
+        << " (expected " << (expected ? "valid" : "invalid")
+        << ", got " << (actual ? "valid" : "invalid") << ")\n";
+}
+
+void runValidityTests()
+{
+    cout << "--- Unit Tests: isValid() ---\n";
+
+    Actor actor;
+    actor.id = 1;
+    actor.name = "Test Actor";
+    actor.availableDays = { 1, 2 };
+
+    Location location;
+    location.id = 1;
+    location.name = "Test Location";
+    location.availableDays = { 1, 3 };
+
+    Schedule::Assignment a;
+    a.scene = createScene(1, 3, { actor });
+    a.day = 1;
+    a.location = location;
+
+    Schedule t1;
+    printTestResult("T1 Empty schedule", true, t1.isValid());
+
+    Schedule t2;
+    t2.assignments.push_back(a);
+    printTestResult("T2 Actor and location available", true, t2.isValid());
+
+    Schedule t3;
+    a.day = 3;
+    t3.assignments.push_back(a);
+    printTestResult("T3 Actor unavailable on day 3", false, t3.isValid());
+
+    Schedule t4;
+    a.day = 2;
+    t4.assignments.push_back(a);
+    printTestResult("T4 Location unavailable on day 2", false, t4.isValid());
+
+    Schedule t5;
+    a.day = 1;
+    a.scene = createScene(1, 4, { actor });
+    t5.assignments.push_back(a);
+    a.scene = createScene(2, 4, { actor });
+    t5.assignments.push_back(a);
+    printTestResult("T5 Exactly 8 hours on one day", true, t5.isValid());
+
+    Schedule t6 = t5;
+    a.scene = createScene(3, 1, { actor });
+    t6.assignments.push_back(a);
+    printTestResult("T6 9 hours on one day", false, t6.isValid());
+
+    cout << "\n";
+}
 
 int main()
 {
-    srand(static_cast<unsigned int>(time(nullptr)));
+    const unsigned int RANDOM_SEED = 12345;
+    srand(RANDOM_SEED);
+    cout << "Random seed: " << RANDOM_SEED << "\n\n";
+
+    runValidityTests();
 
     Actor actor1;
     actor1.id = 1;
@@ -316,6 +379,43 @@ int main()
     else
     {
         cout << "Skipped: backtracking did not find a starting schedule.\n";
+    }
+
+    cout << "\n--- Heuristic Comparison: 15 Scenes, 20 Runs ---\n";
+
+    for (int useHeuristic = 0; useHeuristic <= 1; useHeuristic++)
+    {
+        long long totalHeuristicTime = 0;
+        int heuristicRentalDays = -1;
+        bool heuristicFound = false;
+
+        for (int i = 0; i < 20; i++)
+        {
+            Schedule heuristicSchedule;
+
+            auto hStart = chrono::high_resolution_clock::now();
+
+            heuristicFound = scheduler.backtrack(
+                heuristicSchedule, scenes, locations, 4,
+                useHeuristic == 1);
+
+            auto hEnd = chrono::high_resolution_clock::now();
+
+            totalHeuristicTime +=
+                chrono::duration_cast<chrono::microseconds>(
+                    hEnd - hStart).count();
+
+            if (heuristicFound)
+                heuristicRentalDays =
+                annealing.getRentalDays(heuristicSchedule);
+        }
+
+        cout << (useHeuristic == 1 ? "With" : "Without")
+            << " most-constrained-scene-first heuristic: "
+            << "found=" << (heuristicFound ? "Yes" : "No")
+            << ", rental days=" << heuristicRentalDays
+            << ", average runtime=" << totalHeuristicTime / 20
+            << " microseconds\n";
     }
 
     cout << "\n--- Benchmark: 20 runs ---\n";
@@ -484,6 +584,9 @@ int main()
     Schedule optimalSchedule = scheduler.exhaustiveSearch(
         smallScenes, locations, 4);
 
+    int fiveSceneOptimum = scheduler.getBestRentalDays();
+    long long fiveSceneExhaustiveNodes = scheduler.getExhaustiveNodes();
+
     auto exhaustiveEnd = chrono::high_resolution_clock::now();
 
     auto exhaustiveRuntime =
@@ -516,7 +619,7 @@ int main()
         << annealing.getRentalDays(branchSchedule) << "\n";
 
     cout << "Exhaustive search minimum rental days: "
-        << scheduler.getBestRentalDays() << "\n";
+        << fiveSceneOptimum << "\n";
 
     cout << "Branch and Bound runtime: "
         << branchRuntime << " microseconds\n";
@@ -524,10 +627,13 @@ int main()
     cout << "Branch and Bound candidate assignments checked: "
         << scheduler.getBranchAndBoundNodes() << "\n";
 
-    cout << "Schedule valid: "
+    cout << "Exhaustive Search candidate assignments checked: "
+        << fiveSceneExhaustiveNodes << "\n";
+
+    cout << "Exhaustive Search schedule valid: "
         << (optimalSchedule.isValid() ? "Yes" : "No") << "\n";
 
-    cout << "Runtime: " << exhaustiveRuntime
+    cout << "Exhaustive Search runtime: " << exhaustiveRuntime
         << " microseconds\n";
     cout << "\n--- Branch and Bound: 15-Scene Experiment ---\n";
 
@@ -586,7 +692,8 @@ int main()
     }
 
     cout << "Exhaustive search minimum rental days: "
-        << scheduler.getBestRentalDays() << "\n";
+        << fiveSceneOptimum << "\n";
+
     cout << "\n--- Simulated Annealing Improvement Test ---\n";
 
     Schedule inefficientSchedule;
@@ -637,7 +744,7 @@ int main()
         << annealing.getRentalDays(improvedSchedule) << "\n";
 
     cout << "Exhaustive search minimum: "
-        << scheduler.getBestRentalDays() << "\n";
+        << fiveSceneOptimum << "\n";
     cout << "\n--- Repeated Improvement Experiment: 20 Runs ---\n";
 
     int validImprovementRuns = 0;
@@ -671,7 +778,7 @@ int main()
             if (rentalDays < 5)
                 successfulImprovementRuns++;
 
-            if (rentalDays == scheduler.getBestRentalDays())
+            if (rentalDays == fiveSceneOptimum)
                 optimalRuns++;
         }
     }
@@ -694,151 +801,115 @@ int main()
             << totalImprovementRuntime /
             validImprovementRuns << " microseconds\n";
     }
-    cout << "\n--- Random Scenario Experiment: 50 Runs ---\n";
 
-    int randomBTOptimalRuns = 0;
-    int randomSAOptimalRuns = 0;
-    int randomValidBTRuns = 0;
-    int randomValidSARuns = 0;
+    cout << "\n--- Random Scenario Experiment: 5 Batches x 50 Scenarios ---\n";
+    cout << "Each scenario: 4-7 scenes, 3 actors, 2 locations, 3 days.\n";
+    cout << "All four algorithms use the same scenarios.\n";
 
-    int randomMinSADays = 999999;
-    int randomMaxSADays = 0;
+    vector<unsigned int> batchSeeds = { 1, 2, 3, 4, 5 };
 
-    long long randomBTGap = 0;
-    long long randomSAGap = 0;
-    long long randomTotalSADays = 0;
-
-    long long randomExhaustiveTime = 0;
-    long long randomBTTime = 0;
-    long long randomSATime = 0;
-
-    for (int i = 0; i < 50; i++)
+    for (unsigned int batchSeed : batchSeeds)
     {
-        vector<Scene> randomScenes;
-        vector<Location> randomLocations;
-        int randomDays;
+        srand(batchSeed);
 
-        generateRandomScenario(
-            randomScenes, randomLocations, randomDays);
+        int btOptimal = 0;
+        int saOptimal = 0;
+        int bbOptimal = 0;
+        int saValid = 0;
+        long long btGap = 0;
+        long long saGap = 0;
+        int saMinDays = 999999;
+        int saMaxDays = 0;
+        long long saTotalDays = 0;
+        long long exhaustiveNodeTotal = 0;
+        long long bbNodeTotal = 0;
 
-        auto exhaustiveStart = chrono::high_resolution_clock::now();
-
-        Schedule randomOptimalSchedule = scheduler.exhaustiveSearch(
-            randomScenes, randomLocations, randomDays);
-
-        auto exhaustiveEnd = chrono::high_resolution_clock::now();
-
-        randomExhaustiveTime +=
-            chrono::duration_cast<chrono::microseconds>(
-                exhaustiveEnd - exhaustiveStart).count();
-
-        int optimalDays = scheduler.getBestRentalDays();
-
-        Schedule randomBTSchedule;
-
-        auto btStart = chrono::high_resolution_clock::now();
-
-        bool btFound = scheduler.backtrack(
-            randomBTSchedule, randomScenes,
-            randomLocations, randomDays, false);
-
-        auto btEnd = chrono::high_resolution_clock::now();
-
-        randomBTTime +=
-            chrono::duration_cast<chrono::microseconds>(
-                btEnd - btStart).count();
-
-        if (btFound && randomBTSchedule.isValid())
+        for (int i = 0; i < 50; i++)
         {
-            randomValidBTRuns++;
+            vector<Scene> randomScenes;
+            vector<Location> randomLocations;
+            int randomDays;
 
-            int btDays = annealing.getRentalDays(randomBTSchedule);
+            generateRandomScenario(
+                randomScenes, randomLocations, randomDays);
 
-            randomBTGap += btDays - optimalDays;
+            scheduler.exhaustiveSearch(
+                randomScenes, randomLocations, randomDays);
+
+            int optimalDays = scheduler.getBestRentalDays();
+            exhaustiveNodeTotal += scheduler.getExhaustiveNodes();
+
+            Schedule bbResult = scheduler.branchAndBound(
+                randomScenes, randomLocations, randomDays);
+
+            bbNodeTotal += scheduler.getBranchAndBoundNodes();
+
+            if (bbResult.isValid() &&
+                annealing.getRentalDays(bbResult) == optimalDays)
+                bbOptimal++;
+
+            Schedule btResult;
+
+            bool btFound = scheduler.backtrack(
+                btResult, randomScenes,
+                randomLocations, randomDays, false);
+
+            if (!btFound)
+                continue;
+
+            int btDays = annealing.getRentalDays(btResult);
+            btGap += btDays - optimalDays;
 
             if (btDays == optimalDays)
-                randomBTOptimalRuns++;
+                btOptimal++;
 
-            auto saStart = chrono::high_resolution_clock::now();
-
-            Schedule randomSAResult = annealing.run(
-                randomBTSchedule, randomScenes,
+            Schedule saResult = annealing.run(
+                btResult, randomScenes,
                 randomLocations, randomDays);
 
-            auto saEnd = chrono::high_resolution_clock::now();
-
-            randomSATime +=
-                chrono::duration_cast<chrono::microseconds>(
-                    saEnd - saStart).count();
-
-            if (randomSAResult.isValid())
+            if (saResult.isValid())
             {
-                randomValidSARuns++;
+                saValid++;
 
-                int saDays = annealing.getRentalDays(randomSAResult);
+                int saDays = annealing.getRentalDays(saResult);
 
-                randomTotalSADays += saDays;
-                randomSAGap += saDays - optimalDays;
+                saTotalDays += saDays;
+                saGap += saDays - optimalDays;
 
-                if (saDays < randomMinSADays)
-                    randomMinSADays = saDays;
+                if (saDays < saMinDays)
+                    saMinDays = saDays;
 
-                if (saDays > randomMaxSADays)
-                    randomMaxSADays = saDays;
+                if (saDays > saMaxDays)
+                    saMaxDays = saDays;
 
                 if (saDays == optimalDays)
-                    randomSAOptimalRuns++;
+                    saOptimal++;
             }
         }
+
+        cout << "\nSeed " << batchSeed << ":\n";
+        cout << "Backtracking reached optimum: " << btOptimal
+            << "/50, average gap: " << btGap / 50.0 << "\n";
+        cout << "Simulated Annealing reached optimum: " << saOptimal
+            << "/50, valid: " << saValid << "/50";
+
+        if (saValid > 0)
+        {
+            cout << ", average gap: " << saGap / static_cast<double>(saValid)
+                << ", rental days min/avg/max: " << saMinDays << "/"
+                << saTotalDays / static_cast<double>(saValid) << "/"
+                << saMaxDays;
+        }
+
+        cout << "\n";
+        cout << "Branch and Bound reached optimum: " << bbOptimal << "/50\n";
+        cout << "Candidate assignments checked - Exhaustive: "
+            << exhaustiveNodeTotal << ", Branch and Bound: " << bbNodeTotal
+            << " (" << 100.0 * (1.0 - static_cast<double>(bbNodeTotal) /
+                exhaustiveNodeTotal) << "% removed by the lower bound)\n";
     }
 
-    cout << "Scenarios generated: 50\n";
-    cout << "Valid Backtracking runs: "
-        << randomValidBTRuns << "/50\n";
-    cout << "Valid Simulated Annealing runs: "
-        << randomValidSARuns << "/50\n";
-
-    cout << "Backtracking reached optimum: "
-        << randomBTOptimalRuns << "/50\n";
-    cout << "Simulated Annealing reached optimum: "
-        << randomSAOptimalRuns << "/50\n";
-
-    if (randomValidBTRuns > 0)
-    {
-        cout << "Average Backtracking gap: "
-            << randomBTGap /
-            static_cast<double>(randomValidBTRuns) << "\n";
-    }
-
-    if (randomValidSARuns > 0)
-    {
-        cout << "Average Simulated Annealing gap: "
-            << randomSAGap /
-            static_cast<double>(randomValidSARuns) << "\n";
-
-        cout << "Average Simulated Annealing rental days: "
-            << randomTotalSADays /
-            static_cast<double>(randomValidSARuns) << "\n";
-
-        cout << "Minimum Simulated Annealing rental days: "
-            << randomMinSADays << "\n";
-
-        cout << "Maximum Simulated Annealing rental days: "
-            << randomMaxSADays << "\n";
-    }
-
-    cout << "Average exhaustive search runtime: "
-        << randomExhaustiveTime / 50 << " microseconds\n";
-
-    cout << "Average Backtracking runtime: "
-        << randomBTTime / 50 << " microseconds\n";
-
-    if (randomValidSARuns > 0)
-    {
-        cout << "Average Simulated Annealing runtime: "
-            << randomSATime /
-            randomValidSARuns << " microseconds\n";
-    }
+    srand(RANDOM_SEED);
 
     cout << "\n--- Schedule Repair Comparison: 20 Runs ---\n";
 
@@ -987,6 +1058,8 @@ int main()
         long long totalExhaustiveRuntime = 0;
         long long totalBranchRuntime = 0;
         long long totalBacktrackingRuntime = 0;
+        long long totalExhaustiveNodes = 0;
+        long long totalBranchNodes = 0;
 
         int branchOptimalRuns = 0;
         int backtrackingOptimalRuns = 0;
@@ -1020,11 +1093,14 @@ int main()
                     exhaustiveEnd - exhaustiveStart).count();
 
             int optimalDays = scheduler.getBestRentalDays();
+            totalExhaustiveNodes += scheduler.getExhaustiveNodes();
 
             auto branchStart = chrono::high_resolution_clock::now();
 
             Schedule branchResult = scheduler.branchAndBound(
                 testScenes, testLocations, testDays);
+
+            totalBranchNodes += scheduler.getBranchAndBoundNodes();
 
             auto branchEnd = chrono::high_resolution_clock::now();
 
@@ -1079,6 +1155,14 @@ int main()
 
         cout << "Average Backtracking runtime: "
             << totalBacktrackingRuntime / 20 << " microseconds\n";
+
+
+        cout << "Candidate assignments checked - Exhaustive Search: "
+            << totalExhaustiveNodes << ", Branch and Bound: "
+            << totalBranchNodes << " ("
+            << 100.0 * (1.0 - static_cast<double>(totalBranchNodes) /
+                totalExhaustiveNodes)
+            << "% removed by the lower bound)\n";
     }
     return 0;
 }
